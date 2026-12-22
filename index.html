@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>책상 위 사물 분류기</title>
+<title>생활 물건 분류기</title>
 <style>
 :root{--bg:#f3f5f2;--ink:#18241f;--sub:#5a6962;--line:#cfd8d2;--card:#fff;--key:#0b6e4f}
 *{box-sizing:border-box}
@@ -34,104 +34,123 @@ li{margin:0 0 14px}
 .top b{font-variant-numeric:tabular-nums}
 .bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin-top:4px}
 .bar i{display:block;height:100%;background:var(--key)}
+summary{cursor:pointer;min-height:44px;padding:10px 0;font-weight:600}
+#known p{font-size:15px}
+#mine{grid-column:1/-1;border-top:1px solid var(--line);padding-top:16px}
+#mine h2{margin:0;font-size:20px}
+#name{font:inherit;flex:1 1 200px;min-width:0;min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+#items{list-style:none;margin:12px 0 0;padding:0}
+#items li{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0;padding:8px 0;border-top:1px solid var(--line)}
+#items span{overflow-wrap:anywhere}
+.file:has(input:disabled){opacity:.5;cursor:default}
+#count{position:absolute;left:12px;right:12px;bottom:12px;padding:8px 12px;border-radius:8px;background:#16201ce6;color:#fff;font-weight:600;text-align:center}
 @media(max-width:720px){
 main{grid-template-columns:minmax(0,1fr);gap:10px;padding:14px 16px}
-section{display:contents}
+section:not(#mine){display:contents}
+#mine{order:7;margin-top:12px}
 h1{font-size:22px}
-header{order:0}#answer{order:1;margin:0}.view{order:2}.row{order:3;margin:0}#status{order:4}#list{order:5}.sel{order:6}
+header{order:0}#answer{order:1;margin:0}.view{order:2}.row{order:3;margin:0}#status{order:4}#list{order:5}.sel{order:6}details{order:6}
 button,.file{padding:8px 12px}
 }
 </style>
 </head>
 <body>
 <main>
-<header><h1>책상 위 사물 분류기</h1><p>사물 하나를 화면 가운데에 크게 비춰 주세요. 영상은 이 기기 안에서만 처리됩니다.</p></header>
+<header><h1>생활 물건 분류기</h1><p>사물 하나를 화면 가운데에 크게 비춰 주세요. 영상은 이 기기 안에서만 처리됩니다.</p></header>
 <section>
-  <div class="view"><canvas id="canvas" width="480" height="480"></canvas><div class="hint" id="hint">카메라를 켜거나 사진을 선택하세요</div></div>
+  <div class="view"><canvas id="canvas" width="480" height="480"></canvas><div class="hint" id="hint">카메라를 켜거나 사진을 선택하세요</div><div id="count" hidden></div></div>
   <div class="row">
     <button class="main" id="cam" disabled>카메라 켜기</button>
     <button id="flip" hidden>앞/뒤 전환</button>
     <label class="file">사진 선택<input type="file" id="file" accept="image/*" disabled></label>
     <label class="zoom">확대<input type="range" id="zoom" min="1" max="4" step="0.1" value="1"><output id="zoomText">1.0배</output></label>
   </div>
-  <p id="status" role="status">AI 모델을 불러오는 중입니다 (처음에는 약 18MB 이상 다운로드)</p>
+  <p id="status" role="status">AI 모델을 불러오는 중입니다 (처음에는 약 70MB 다운로드, 와이파이 권장)</p>
 </section>
 <section>
-  <label class="sel">분류 범위<select id="mode"><option value="desk">사무용품만</option><option value="all">전체 1,000종 (일부 영어 표기)</option></select></label>
+  <label class="sel">분류 범위<select id="mode"><option value="">전체</option><option>사무용품</option><option>전자제품</option><option>생활용품</option></select></label>
   <div id="answer">-</div>
   <ol id="list"></ol>
+  <details><summary>알아볼 수 있는 물건 보기</summary><div id="known"></div></details>
+</section>
+<section id="mine">
+  <h2>내 물건 등록</h2>
+  <p>잘 못 맞히는 물건이나 목록에 없는 물건을 가르칠 수 있습니다. 사진 대신 특징값만 이 브라우저에 저장됩니다.</p>
+  <div class="row">
+    <input id="name" maxlength="20" placeholder="이름 (예: 컴퓨터 본체)" aria-label="등록할 물건 이름" autocomplete="off">
+    <button id="shoot" disabled>카메라로 10장 등록</button>
+    <label class="file">사진으로 등록<input type="file" id="addFiles" accept="image/*" multiple disabled></label>
+  </div>
+  <p id="mineStatus" role="status">등록 기능을 준비하는 중입니다</p>
+  <ul id="items"></ul>
 </section>
 </main>
 <video id="video" playsinline muted hidden></video>
 <script type="module">
-const LIB='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14';
-const MODEL='https://storage.googleapis.com/mediapipe-models/image_classifier/efficientnet_lite0/float32/1/efficientnet_lite0.tflite';
-// 화면에 보여줄 이름 : 모델이 아는 영어 라벨들. 여기를 고치면 분류 대상이 바뀝니다.
-const DESK={
- '볼펜·만년필':['ballpoint','fountain pen','quill'],
- '마우스':['mouse'],
- '키보드':['computer keyboard','typewriter keyboard','space bar'],
- '노트북':['laptop','notebook'],
- '모니터':['monitor','screen'],
- '컴퓨터 본체':['desktop computer'],
- '머그컵':['coffee mug','cup'],
- '물병':['water bottle'],
- '지우개':['rubber eraser'],
- '자':['rule','slide rule'],
- '필통':['pencil box'],
- '연필깎이':['pencil sharpener'],
- '바인더':['binder'],
- '봉투':['envelope'],
- '휴대전화':['cellular telephone','hand-held computer','iPod'],
- '프린터':['printer'],
- '복사기':['photocopier'],
- '스탠드':['table lamp','lampshade'],
- '가방':['backpack'],
- '안경·선글라스':['sunglass','sunglasses']
-};
-const MIN_SCORE=0.25; // 이보다 낮으면 "잘 모르겠어요"
-const toKo={}; for(const [ko,en] of Object.entries(DESK)) en.forEach(e=>toKo[e]=ko);
+// 물건 이름과 특징값은 labels.json, AI 계산은 worker.js에 있습니다.
+const SHARP=113;   // 점수 차이를 확률로 바꾸는 세기
+// 내 물건 등록: 사진의 특징값끼리 비교합니다. 1에 가까울수록 같은 물건입니다.
+const MATCH=0.8; // 엉뚱한 물건을 내 물건이라고 하면 올리고, 잘 못 알아보면 내리세요.
+const MIN_SCORE=0.35; // 이보다 낮으면 "잘 모르겠어요"
 const $=id=>document.getElementById(id), ctx=$('canvas').getContext('2d',{willReadFrequently:true});
-let model,stream,facing='environment',smooth={},last=0,raf,run=0,zoom=1,photo=null;
+let labels,ready=false,stream,facing='environment',smooth={},raf,run=0,thinking=false,token=0,zoom=1,photo=null;
+let mine={},smoothMine={},busy=false;
 
-function drawSquare(src,w,h){const s=Math.min(w,h)/zoom;ctx.fillStyle='#fff';ctx.fillRect(0,0,480,480);ctx.drawImage(src,(w-s)/2,(h-s)/2,s,s,0,0,480,480);$('hint').hidden=true}
+function square(c,src,w,h,z){const s=Math.min(w,h)/z;c.fillStyle='#fff';c.fillRect(0,0,480,480);c.drawImage(src,(w-s)/2,(h-s)/2,s,s,0,0,480,480)}
+function drawSquare(src,w,h){square(ctx,src,w,h,zoom);$('hint').hidden=true}
+// 특징값을 길이 1로 맞춰 두면 곱의 합이 곧 비슷한 정도가 됩니다.
+function unit(a){const n=Math.hypot(...a)||1;return Float32Array.from(a,v=>v/n)}
+const worker=new Worker('./worker.js',{type:'module'}), waiting=new Map(); let nextId=0;
+const small=document.createElement('canvas'); small.width=small.height=256; const sctx=small.getContext('2d',{willReadFrequently:true});
+function feature(canvas){
+  sctx.drawImage(canvas,0,0,256,256); const rgba=sctx.getImageData(0,0,256,256).data,id=nextId++;
+  return new Promise((ok,no)=>{waiting.set(id,{ok,no});worker.postMessage({id,rgba},[rgba.buffer])});
+}
+const dot=(a,b)=>{let s=0;for(let i=0;i<a.length;i++)s+=a[i]*b[i];return s};
+function similarity(f,list){
+  const top=list.map(k=>dot(f,k)).sort((a,b)=>b-a).slice(0,3);
+  return top.reduce((a,b)=>a+b,0)/top.length;
+}
 function setZoom(z){
-  zoom=Math.min(4,Math.max(1,z)); $('zoom').value=zoom; $('zoomText').textContent=zoom.toFixed(1)+'배'; smooth={};
+  zoom=Math.min(4,Math.max(1,z)); $('zoom').value=zoom; $('zoomText').textContent=zoom.toFixed(1)+'배'; smooth={}; smoothMine={};
   if(photo&&!stream){drawSquare(photo,photo.width,photo.height);classify(false)}
 }
-function classify(blend){
-  const now={};
-  for(const c of model.classify($('canvas')).classifications[0].categories){
-    const ko=toKo[c.categoryName];
-    if($('mode').value==='desk'&&!ko) continue;
-    const name=ko||c.categoryName; now[name]=(now[name]||0)+c.score;
-  }
+async function classify(blend){
+  const mark=++token; let f;
+  try{f=await feature($('canvas'))}catch(e){console.error(e);$('status').textContent='분류하지 못했습니다. 새로고침해 주세요.';return}
+  if(mark!==token) return; // 그 사이 화면이 바뀌었으면 버립니다.
+  const raw=labels.vectors.map(v=>dot(f,v)*SHARP), max=Math.max(...raw), e=raw.map(v=>Math.exp(v-max)), sum=e.reduce((a,b)=>a+b), group=$('mode').value;
   // 영상에서는 이전 결과와 섞어 글자가 깜빡이지 않게 합니다.
-  for(const k in now) smooth[k]=blend?(smooth[k]||0)*.7+now[k]*.3:now[k];
+  const mix=(o,n,v)=>{o[n]=blend&&n in o?o[n]*.6+v*.4:v};
+  labels.items.forEach(([g,n],i)=>{if(!group||g===group)mix(smooth,n,e[i]/sum)});
+  for(const n in mine) mix(smoothMine,n,similarity(f,mine[n]));
   render();
 }
 function render(){
-  const top=Object.entries(smooth).sort((a,b)=>b[1]-a[1]).slice(0,3);
-  $('answer').textContent=top[0]&&top[0][1]>=MIN_SCORE?top[0][0]:'잘 모르겠어요';
-  $('list').replaceChildren(...top.map(([n,s])=>{
+  const own=Object.entries(smoothMine).sort((a,b)=>b[1]-a[1])[0], top=Object.entries(smooth).sort((a,b)=>b[1]-a[1]).slice(0,3);
+  // 모델이 다른 물건이라고 확신하면, 아주 비슷할 때만 내 물건으로 봅니다.
+  const hit=own&&own[1]>=MATCH&&(own[1]>=.88||top[0][1]<.7||top[0][0]===own[0]);
+  const rows=hit?[[own[0]+' (내 물건, 비슷한 정도)',own[1]],...top.slice(0,2)]:top;
+  $('answer').textContent=hit?own[0]:top[0]&&top[0][1]>=MIN_SCORE?top[0][0]:'잘 모르겠어요';
+  $('list').replaceChildren(...rows.map(([n,s])=>{
     const pct=Math.min(100,Math.round(s*100)),li=document.createElement('li');
     li.innerHTML='<div class="top"><span></span><b></b></div><div class="bar"><i></i></div>';
     li.querySelector('span').textContent=n; li.querySelector('b').textContent=pct+'%'; li.querySelector('i').style.width=pct+'%';
     return li;
   }));
 }
-function loop(t){
+function loop(){
   if(!stream) return;
   const v=$('video');
-  if(v.videoWidth){drawSquare(v,v.videoWidth,v.videoHeight); if(t-last>200){last=t;classify(true)}}
+  if(v.videoWidth){drawSquare(v,v.videoWidth,v.videoHeight); if(!thinking){thinking=true;classify(true).finally(()=>setTimeout(()=>thinking=false,120))}}
   raf=requestAnimationFrame(loop);
 }
 function stop(){
-  run++; cancelAnimationFrame(raf); stream?.getTracks().forEach(t=>t.stop()); stream=null; $('video').srcObject=null;
+  run++; token++; cancelAnimationFrame(raf); stream?.getTracks().forEach(t=>t.stop()); stream=null; $('video').srcObject=null;
   $('cam').textContent='카메라 켜기'; $('flip').hidden=true;
 }
 async function start(){
-  stop(); photo=null; const id=run; smooth={}; $('status').textContent='카메라 권한을 허용해 주세요';
+  stop(); photo=null; const id=run; smooth={}; smoothMine={}; $('status').textContent='카메라 권한을 허용해 주세요';
   try{
     if(!navigator.mediaDevices) throw {name:'Insecure'};
     const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing},audio:false});
@@ -146,24 +165,84 @@ async function start(){
 }
 $('cam').onclick=()=>{if(stream){stop();$('status').textContent='카메라를 껐습니다'}else start()};
 $('flip').onclick=()=>{facing=facing==='user'?'environment':'user';start()};
+function pack(f){const m=Math.max(...f.map(Math.abs))||1;return btoa(String.fromCharCode(...new Uint8Array(Int8Array.from(f,v=>Math.round(v/m*127)).buffer)))}
+function unpack(t){return unit(new Int8Array(Uint8Array.from(atob(t),c=>c.charCodeAt(0)).buffer))}
+function save(){
+  try{localStorage.setItem('mine-v2',JSON.stringify(Object.entries(mine).map(([n,l])=>[n,l.map(pack)])));return true}catch{return false}
+}
+function showItems(){
+  $('items').replaceChildren(...Object.entries(mine).map(([n,l])=>{
+    const li=document.createElement('li'),t=document.createElement('span'),b=document.createElement('button');
+    t.textContent=n+' · '+l.length+'장'; b.textContent='삭제'; b.setAttribute('aria-label',n+' 삭제');
+    b.onclick=()=>{if(busy||!confirm(n+' 등록을 삭제할까요?'))return;delete mine[n];smoothMine={};const ok=save();showItems();$('mineStatus').textContent=ok?n+' 등록을 삭제했습니다':'삭제 내용을 저장하지 못했습니다';refresh()};
+    li.append(t,b);return li;
+  }));
+}
+function refresh(){if(photo&&!stream)classify(false)}
+function getName(){const n=$('name').value.trim();if(!n){$('mineStatus').textContent='물건 이름을 먼저 입력해 주세요';$('name').focus()}return n}
+function setBusy(v){busy=v;$('shoot').disabled=$('addFiles').disabled=v||!ready}
+function addSamples(n,list){
+  mine[n]=[...(mine[n]||[]),...list].slice(-60); smoothMine={};
+  const ok=save(); showItems(); refresh();
+  $('mineStatus').textContent=ok?n+' '+list.length+'장을 등록했습니다':'등록했지만 저장하지 못해 이 화면을 닫으면 사라집니다';
+}
+$('shoot').onclick=async()=>{
+  const n=getName(); if(!n) return;
+  if(!stream){$('mineStatus').textContent='먼저 카메라를 켜 주세요';return}
+  const id=run,got=[],wait=ms=>new Promise(r=>setTimeout(r,ms));
+  setBusy(true); $('name').blur(); document.querySelector('.view').scrollIntoView({block:'center'}); $('count').hidden=false;
+  try{
+    $('count').textContent='물건을 가운데에 맞춰 주세요'; await wait(2000);
+    for(let i=1;i<=10&&id===run;i++){got.push(await feature($('canvas')));$('count').textContent=i+'/10 · 천천히 각도를 바꿔 주세요';await wait(700)}
+    if(got.length===10) addSamples(n,got); else $('mineStatus').textContent='카메라가 꺼져서 등록을 멈췄습니다';
+  }catch(e){console.error(e);$('mineStatus').textContent='등록하지 못했습니다. 다시 시도해 주세요.'}
+  $('count').hidden=true; setBusy(false);
+};
+$('addFiles').onchange=async e=>{
+  const files=[...e.target.files]; e.target.value=''; if(!files.length) return;
+  const n=getName(); if(!n) return;
+  setBusy(true); const c=document.createElement('canvas'),x=c.getContext('2d'),got=[]; c.width=c.height=480;
+  for(const f of files.slice(0,60)){
+    $('mineStatus').textContent='사진을 읽는 중입니다 '+(got.length+1)+'/'+files.length;
+    try{const b=await createImageBitmap(f);square(x,b,b.width,b.height,1);b.close();got.push(await feature(c))}catch(err){console.warn(f.name,err)}
+  }
+  setBusy(false);
+  if(got.length) addSamples(n,got); else $('mineStatus').textContent='읽을 수 있는 사진이 없습니다. JPG나 PNG 파일을 선택해 주세요.';
+};
 $('zoom').oninput=e=>setZoom(+e.target.value);
 // 화면을 두 손가락으로 벌려도 확대됩니다.
 let pinch=null; const view=document.querySelector('.view'), dist=t=>Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
 view.addEventListener('touchstart',e=>{if(e.touches.length===2){e.preventDefault();pinch={d:dist(e.touches),z:zoom}}},{passive:false});
 view.addEventListener('touchmove',e=>{if(pinch&&e.touches.length===2){e.preventDefault();setZoom(pinch.z*dist(e.touches)/pinch.d)}},{passive:false});
 view.addEventListener('touchend',()=>pinch=null); view.addEventListener('touchcancel',()=>pinch=null);
-$('mode').onchange=()=>{smooth={}; if(model&&$('hint').hidden) classify(false)};
+$('mode').onchange=()=>{smooth={}; if(ready&&$('hint').hidden) classify(!!stream)};
 $('file').onchange=async e=>{
   const f=e.target.files[0]; e.target.value=''; if(!f) return;
   stop(); smooth={};
   try{const b=await createImageBitmap(f);photo=b;setZoom(1);$('status').textContent='사진 분류 완료'}
   catch{$('status').textContent='이 사진은 열 수 없습니다. JPG나 PNG 파일을 선택해 주세요.'}
 };
-try{
-  const {FilesetResolver,ImageClassifier}=await import(LIB+'/vision_bundle.mjs');
-  model=await ImageClassifier.createFromOptions(await FilesetResolver.forVisionTasks(LIB+'/wasm'),{baseOptions:{modelAssetPath:MODEL},runningMode:'IMAGE',maxResults:-1});
-  $('cam').disabled=$('file').disabled=false; $('status').textContent='준비됐습니다';
-}catch(e){console.error(e);$('status').textContent='모델을 불러오지 못했습니다. 인터넷 연결을 확인하고 새로고침해 주세요.'}
+function fail(e){console.error(e);$('status').textContent='모델을 불러오지 못했습니다. 인터넷 연결을 확인하고 새로고침해 주세요.';$('mineStatus').textContent='모델을 불러온 뒤에 등록할 수 있습니다'}
+const list=fetch('./labels.json').then(r=>{if(!r.ok)throw new Error('labels '+r.status);return r.json()}).then(d=>{
+  const all=new Int8Array(Uint8Array.from(atob(d.vectors),c=>c.charCodeAt(0)).buffer);
+  d.vectors=Array.from({length:all.length/d.dim},(_,i)=>unit(all.subarray(i*d.dim,(i+1)*d.dim)));
+  for(const g of [...new Set(d.items.map(x=>x[0]))]){const p=document.createElement('p'),b=document.createElement('b');b.textContent=g+' ';p.append(b,d.items.filter(x=>x[0]===g).map(x=>x[1]).join(', '));$('known').append(p)}
+  labels=d;
+});
+list.catch(fail);
+worker.onerror=fail;
+worker.onmessage=async({data:m})=>{
+  if(m.type==='result'){const w=waiting.get(m.id);waiting.delete(m.id);m.error?w.no(new Error(m.error)):w.ok(m.feature)}
+  else if(m.type==='progress'){if(!ready&&m.total)$('status').textContent='AI 모델을 불러오는 중입니다 '+Math.round(m.loaded/m.total*100)+'% (처음 한 번만, 약 70MB)'}
+  else if(m.type==='failed') fail(m.error);
+  else if(m.type==='ready'){
+    try{await list}catch{return}
+    try{mine=Object.fromEntries(JSON.parse(localStorage.getItem('mine-v2')||'[]').map(([n,l])=>[n,l.map(unpack)]))}catch(e){console.warn(e)}
+    ready=true; $('cam').disabled=$('file').disabled=false; setBusy(false); showItems();
+    $('status').textContent=m.device==='webgpu'?'준비됐습니다':'준비됐습니다 (그래픽 가속을 쓸 수 없어 조금 느릴 수 있습니다)';
+    $('mineStatus').textContent='이름을 입력하고 카메라나 사진으로 등록하세요';
+  }
+};
 </script>
 </body>
 </html>
