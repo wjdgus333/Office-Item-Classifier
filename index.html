@@ -12,7 +12,7 @@ main{max-width:980px;margin:auto;padding:24px 16px;display:grid;gap:24px;grid-te
 header{grid-column:1/-1}
 h1{margin:0;font-size:26px}
 p{margin:4px 0;color:var(--sub)}
-.view{position:relative;aspect-ratio:1;background:#16201c;border-radius:12px;overflow:hidden}
+.view{position:relative;touch-action:pan-x pan-y;aspect-ratio:1;background:#16201c;border-radius:12px;overflow:hidden}
 canvas{width:100%;height:100%;display:block}
 .hint{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:#dfe8e3;padding:24px}
 .hint[hidden]{display:none}
@@ -22,6 +22,9 @@ button.main{background:var(--key);border-color:var(--key);color:#fff;font-weight
 button:disabled{opacity:.5;cursor:default}
 .file input{position:absolute;opacity:0;width:1px;height:1px}
 :focus-visible,.file:focus-within{outline:3px solid #e2a21b;outline-offset:2px}
+.zoom{display:flex;align-items:center;gap:12px;width:100%;min-height:44px;font-weight:600}
+.zoom input{flex:1;min-width:0;height:44px;accent-color:var(--key)}
+.zoom output{min-width:3.5em;text-align:right;font-variant-numeric:tabular-nums}
 label.sel{display:block;font-weight:600}
 select{width:100%;margin-top:4px}
 #answer{font-size:36px;font-weight:700;line-height:1.25;margin:20px 0 12px;min-height:45px}
@@ -49,6 +52,7 @@ button,.file{padding:8px 12px}
     <button class="main" id="cam" disabled>카메라 켜기</button>
     <button id="flip" hidden>앞/뒤 전환</button>
     <label class="file">사진 선택<input type="file" id="file" accept="image/*" disabled></label>
+    <label class="zoom">확대<input type="range" id="zoom" min="1" max="4" step="0.1" value="1"><output id="zoomText">1.0배</output></label>
   </div>
   <p id="status" role="status">AI 모델을 불러오는 중입니다 (처음에는 약 18MB 이상 다운로드)</p>
 </section>
@@ -68,7 +72,8 @@ const DESK={
  '마우스':['mouse'],
  '키보드':['computer keyboard','typewriter keyboard','space bar'],
  '노트북':['laptop','notebook'],
- '모니터':['monitor','screen','desktop computer'],
+ '모니터':['monitor','screen'],
+ '컴퓨터 본체':['desktop computer'],
  '머그컵':['coffee mug','cup'],
  '물병':['water bottle'],
  '지우개':['rubber eraser'],
@@ -78,7 +83,8 @@ const DESK={
  '바인더':['binder'],
  '봉투':['envelope'],
  '휴대전화':['cellular telephone','hand-held computer','iPod'],
- '프린터·복사기':['printer','photocopier'],
+ '프린터':['printer'],
+ '복사기':['photocopier'],
  '스탠드':['table lamp','lampshade'],
  '가방':['backpack'],
  '안경·선글라스':['sunglass','sunglasses']
@@ -86,9 +92,13 @@ const DESK={
 const MIN_SCORE=0.25; // 이보다 낮으면 "잘 모르겠어요"
 const toKo={}; for(const [ko,en] of Object.entries(DESK)) en.forEach(e=>toKo[e]=ko);
 const $=id=>document.getElementById(id), ctx=$('canvas').getContext('2d',{willReadFrequently:true});
-let model,stream,facing='environment',smooth={},last=0,raf,run=0;
+let model,stream,facing='environment',smooth={},last=0,raf,run=0,zoom=1,photo=null;
 
-function drawSquare(src,w,h){const s=Math.min(w,h);ctx.fillStyle='#fff';ctx.fillRect(0,0,480,480);ctx.drawImage(src,(w-s)/2,(h-s)/2,s,s,0,0,480,480);$('hint').hidden=true}
+function drawSquare(src,w,h){const s=Math.min(w,h)/zoom;ctx.fillStyle='#fff';ctx.fillRect(0,0,480,480);ctx.drawImage(src,(w-s)/2,(h-s)/2,s,s,0,0,480,480);$('hint').hidden=true}
+function setZoom(z){
+  zoom=Math.min(4,Math.max(1,z)); $('zoom').value=zoom; $('zoomText').textContent=zoom.toFixed(1)+'배'; smooth={};
+  if(photo&&!stream){drawSquare(photo,photo.width,photo.height);classify(false)}
+}
 function classify(blend){
   const now={};
   for(const c of model.classify($('canvas')).classifications[0].categories){
@@ -121,7 +131,7 @@ function stop(){
   $('cam').textContent='카메라 켜기'; $('flip').hidden=true;
 }
 async function start(){
-  stop(); const id=run; smooth={}; $('status').textContent='카메라 권한을 허용해 주세요';
+  stop(); photo=null; const id=run; smooth={}; $('status').textContent='카메라 권한을 허용해 주세요';
   try{
     if(!navigator.mediaDevices) throw {name:'Insecure'};
     const s=await navigator.mediaDevices.getUserMedia({video:{facingMode:facing},audio:false});
@@ -136,11 +146,17 @@ async function start(){
 }
 $('cam').onclick=()=>{if(stream){stop();$('status').textContent='카메라를 껐습니다'}else start()};
 $('flip').onclick=()=>{facing=facing==='user'?'environment':'user';start()};
+$('zoom').oninput=e=>setZoom(+e.target.value);
+// 화면을 두 손가락으로 벌려도 확대됩니다.
+let pinch=null; const view=document.querySelector('.view'), dist=t=>Math.hypot(t[0].clientX-t[1].clientX,t[0].clientY-t[1].clientY);
+view.addEventListener('touchstart',e=>{if(e.touches.length===2){e.preventDefault();pinch={d:dist(e.touches),z:zoom}}},{passive:false});
+view.addEventListener('touchmove',e=>{if(pinch&&e.touches.length===2){e.preventDefault();setZoom(pinch.z*dist(e.touches)/pinch.d)}},{passive:false});
+view.addEventListener('touchend',()=>pinch=null); view.addEventListener('touchcancel',()=>pinch=null);
 $('mode').onchange=()=>{smooth={}; if(model&&$('hint').hidden) classify(false)};
 $('file').onchange=async e=>{
   const f=e.target.files[0]; e.target.value=''; if(!f) return;
   stop(); smooth={};
-  try{const b=await createImageBitmap(f);drawSquare(b,b.width,b.height);classify(false);$('status').textContent='사진 분류 완료'}
+  try{const b=await createImageBitmap(f);photo=b;setZoom(1);$('status').textContent='사진 분류 완료'}
   catch{$('status').textContent='이 사진은 열 수 없습니다. JPG나 PNG 파일을 선택해 주세요.'}
 };
 try{
